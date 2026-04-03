@@ -1,0 +1,58 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: daimon
+      POSTGRES_USER: daimon
+      POSTGRES_PASSWORD: daimon
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U daimon"]
+      interval: 5s
+      retries: 10
+
+  migrate:
+    build: ./sync
+    command: yoyo apply --database postgresql://daimon:daimon@db:5432/daimon /app/migrations --batch
+    volumes:
+      - ./migrations:/app/migrations
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build: ./web
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql://daimon:daimon@db:5432/daimon
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # Optional: run sync on the same machine (remove if running sync elsewhere)
+  sync:
+    build: ./sync
+    command: daimon sync
+    environment:
+      DATABASE_URL: postgresql://daimon:daimon@db:5432/daimon
+      SNOWFLAKE_ACCOUNT: ${SNOWFLAKE_ACCOUNT}
+      SNOWFLAKE_USER: ${SNOWFLAKE_USER}
+      SNOWFLAKE_PRIVATE_KEY_PATH: /run/secrets/snowflake_key
+      SNOWFLAKE_ROLE: ${SNOWFLAKE_ROLE:-}
+      SNOWFLAKE_WAREHOUSE: ${SNOWFLAKE_WAREHOUSE:-}
+    secrets:
+      - snowflake_key
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    profiles:
+      - sync  # only runs with: docker compose --profile sync up
+
+secrets:
+  snowflake_key:
+    file: ${SNOWFLAKE_PRIVATE_KEY_PATH:-./snowflake_key.p8}
+
+volumes:
+  postgres-data:
